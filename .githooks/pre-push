@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs the checks before every push, in place of CI: GitHub's runners can't reach the internal npm
+# registry. It tests the working tree. The browser tests skip the 61 s timeout test here; run
+# `npm run test:browser` for all of them. `git push --no-verify` skips this hook.
+set -e
+npm run typecheck
+npm test
+npm run test:browser -- --grep-invert @slow

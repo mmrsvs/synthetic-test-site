@@ -3,13 +3,17 @@
   "version": "1.0.0",
   "description": "Test target for Dynatrace synthetic monitors",
   "scripts": {
-    "dev": "vercel dev",
+    "dev": "node scripts/serve.mjs",
     "deploy": "vercel build --prod && vercel deploy --prebuilt --prod",
-    "test": "vitest run",
-    "typecheck": "tsc"
+    "test": "vitest run --dir test",
+    "test:browser": "playwright test",
+    "typecheck": "tsc",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "type": "module",
   "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.4.0",
     "typescript": "7.1.2",
     "vercel": "69.5.0",
     "vitest": "4.1.12"

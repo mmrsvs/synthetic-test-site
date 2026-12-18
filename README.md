@@ -2,20 +2,31 @@
 
 A small site on Vercel for Dynatrace synthetic monitors to test against. Live at https://synthetic-test-site.vercel.app. Each page degrades one metric on a share of requests, so the Synthetic app gets real failures and slow runs from a target you control.
 
-## Run and deploy
+## Run, test and deploy
 
 ```bash
-npm install
-npm test
+npm install            # also turns on the pre-push hook
+npm run dev            # http://localhost:3100, plain Node, no login
+npm test               # handler tests (Vitest)
+npm run test:browser   # browser tests in your installed Google Chrome
 npm run typecheck
-npx vercel login   # once per machine, for the two commands below
-npm run dev        # http://localhost:3000
-npm run deploy     # builds here and uploads to production, without a push
+npm run deploy         # builds here and uploads to production, without a push (needs `npx vercel login`)
 ```
 
 A push to `main` deploys to production, and a push to any other branch makes a preview deployment behind Vercel's sign-in. Vercel builds these on its own servers.
 
-One function, `api/index.ts`, serves every path through the rewrite in `vercel.json` and hands the request to `src/index.ts`. It needs no packages to run. The project's environment variable `NPM_CONFIG_OMIT=dev` makes npm on Vercel skip the dev-only packages, because the lock file points at Dynatrace's internal registry, which Vercel can't reach. A new runtime dependency would break that build; keep the function dependency-free.
+### Tests
+
+- `test/` checks the HTML and headers each route returns, the path choice, the window and the random share.
+- `e2e/` loads every scenario page in Chrome on both paths and checks the effect it exists for. For example LCP of 6 s or more, CLS of 0.25 or more (also at 1920 x 1080), the backend error text, the JS error and the clickpath. It starts its own server on port 3101.
+- The `/timeout` test waits 61 s and is tagged `@slow`.
+- `BASE_URL=https://synthetic-test-site.vercel.app npm run test:browser -- --grep-invert @slow` runs the browser tests against the live site, which also covers what Vercel changes, such as compression. Treat it as a manual check: the good-path time limits can fail when Vercel starts the function cold.
+
+There is no CI, because GitHub's runners can't reach Dynatrace's internal npm registry, which the lock file uses and the company rules require. Instead, `.githooks/pre-push` runs the typecheck, the handler tests and the browser tests except `@slow` before every push, in about 15 s. It tests the working tree. `git push --no-verify` skips it.
+
+### How it's built
+
+One function, `api/index.ts`, serves every path through the rewrite in `vercel.json` and hands the request to `src/index.ts`. `scripts/serve.mjs` does the same on plain Node for local work. The function needs no packages to run. The project's environment variable `NPM_CONFIG_OMIT=dev` makes npm on Vercel skip the dev-only packages, because the lock file points at Dynatrace's internal registry, which Vercel can't reach. A new runtime dependency would break that build; keep the function dependency-free.
 
 ## Controlling a page
 
@@ -36,7 +47,7 @@ Each page shows a bar saying which path this load took and why, with links to fo
 |---|---|---|
 | `/` | nothing | Index of scenarios; a stable baseline |
 | `/lcp` | Largest Contentful Paint | Hero image held 6–10 s |
-| `/cls` | Cumulative Layout Shift | A banner half the window high is inserted above the content 1.5 s after load |
+| `/cls` | Cumulative Layout Shift | Two banners a full window high are inserted above all the content, 1.5 s and 2 s after load |
 | `/ttfb` | Time to first byte | HTML held 3–8 s |
 | `/backend` | Failed backend request | `/api/data` returns 500; the page shows "Failed to load" instead of "Data loaded" |
 | `/js-error` | JavaScript errors | Uncaught error 0.5 s after load |

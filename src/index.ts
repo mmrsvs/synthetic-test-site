@@ -68,7 +68,7 @@ header{padding:12px 24px;background:#1d2bd8}header a{color:#fff;font-weight:600;
 main{max-width:960px;margin:0 auto;padding:24px}h1{font-size:36px;line-height:1.1;margin:0 0 16px}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;border-bottom:1px solid #ddd}
 .hero{display:block;width:100%;height:auto}.tiles{display:flex;flex-wrap:wrap;gap:8px}
-.banner{height:50vh;background:#ff4a1c;color:#fff;padding:24px;font-size:24px}
+.fill{min-height:100vh}.banner{height:100vh;background:#ff4a1c;color:#fff;padding:24px;font-size:24px}
 .button{display:inline-block;padding:12px 20px;background:#1d2bd8;color:#fff;text-decoration:none;border-radius:4px}
 .path{margin:0 0 24px;padding:12px 16px;border-left:6px solid #1a7f37;background:#eef7f0;font-size:15px}
 .path.bad{border-color:#ff4a1c;background:#fff1ec}.path p{margin:0 0 4px}.path a{margin-right:12px}`
@@ -157,14 +157,19 @@ const ROUTES: Record<string, Route> = {
   },
   '/cls': {
     rate: 0.2,
-    breaks: 'Cumulative Layout Shift: a banner pushes the content down 1.5 s after load',
+    // A shift scores by how much of the window moves and how far, against the window's larger
+    // side. Full-height banners above content at least a window high, two of them 0.5 s apart so
+    // Chrome adds them up, keep the score well above 0.25 on wide desktop windows too.
+    breaks: 'Cumulative Layout Shift: two banners push the content down 1.5 s and 2 s after load',
     handle: (context) =>
       page(
         context,
         'Cumulative Layout Shift',
-        `<div id="top"></div><p>${'Content that moves when the banner arrives. '.repeat(40)}</p>`,
+        `<p class="fill">${'Content that moves when the banner arrives. '.repeat(40)}</p>`,
         context.bad
-          ? `setTimeout(() => { const banner = document.createElement('div'); banner.className = 'banner'; banner.textContent = 'Late banner'; document.getElementById('top').append(banner) }, 1500)`
+          ? `const addBanner = () => { const banner = document.createElement('div'); banner.className = 'banner'; banner.textContent = 'Late banner'; document.querySelector('main').prepend(banner) }
+setTimeout(addBanner, 1500)
+setTimeout(addBanner, 2000)`
           : '',
       ),
   },
