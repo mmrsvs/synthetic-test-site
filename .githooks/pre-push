@@ -5,4 +5,4 @@
 set -e
 npm run typecheck
 npm test
-npm run test:browser -- --grep-invert @slow
+HEADLESS=true npm run test:browser -- --grep-invert @slow

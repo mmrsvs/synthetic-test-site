@@ -10,6 +10,8 @@ export default defineConfig({
   use: {
     baseURL: deployed ?? 'http://localhost:3101',
     channel: 'chrome',
+    // Headless unless HEADLESS=false, so a test run never opens Chrome windows.
+    headless: process.env.HEADLESS !== 'false',
     // The CLS score depends on the window height; the test thresholds assume this size.
     viewport: { width: 1280, height: 900 },
   },

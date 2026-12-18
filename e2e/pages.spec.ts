@@ -39,6 +39,17 @@ const layoutShift = (page: Page) =>
 const navigationTiming = (page: Page) =>
   page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).toJSON() as PerformanceNavigationTiming)
 
+/**
+ * When the real response headers arrived, in ms. Vercel sends browsers an empty 103 Early Hints
+ * response first, and Chrome counts that as responseStart (the browser's TTFB), so the delay only
+ * shows here. Without a 103, as on the local server, both are the same.
+ */
+const finalResponseStart = (page: Page) =>
+  page.evaluate(() => {
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming & { finalResponseHeadersStart?: number }
+    return nav.finalResponseHeadersStart || nav.responseStart
+  })
+
 /** Load time in ms; loadEventEnd stays 0 until the load handlers finish, so wait for it first. */
 async function loadTime(page: Page) {
   await expect.poll(async () => (await navigationTiming(page)).loadEventEnd).toBeGreaterThan(0)
@@ -80,14 +91,14 @@ test.describe('/cls', () => {
 })
 
 test.describe('/ttfb', () => {
-  test('bad path: the first byte arrives after 3 s', async ({ page }) => {
+  test('bad path: the response arrives after 3 s', async ({ page }) => {
     await page.goto('/ttfb?mode=bad')
-    expect((await navigationTiming(page)).responseStart).toBeGreaterThanOrEqual(3000)
+    expect(await finalResponseStart(page)).toBeGreaterThanOrEqual(3000)
   })
 
-  test('good path: the first byte arrives within 1 s', async ({ page }) => {
+  test('good path: the response arrives within 1 s', async ({ page }) => {
     await page.goto('/ttfb?mode=ok')
-    expect((await navigationTiming(page)).responseStart).toBeLessThan(1000)
+    expect(await finalResponseStart(page)).toBeLessThan(1000)
   })
 })
 

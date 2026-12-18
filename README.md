@@ -8,7 +8,7 @@ A small site on Vercel for Dynatrace synthetic monitors to test against. Live at
 npm install            # also turns on the pre-push hook
 npm run dev            # http://localhost:3100, plain Node, no login
 npm test               # handler tests (Vitest)
-npm run test:browser   # browser tests in your installed Google Chrome
+HEADLESS=true npm run test:browser   # browser tests in your installed Google Chrome, headless
 npm run typecheck
 npm run deploy         # builds here and uploads to production, without a push (needs `npx vercel login`)
 ```
@@ -20,7 +20,7 @@ A push to `main` deploys to production, and a push to any other branch makes a p
 - `test/` checks the HTML and headers each route returns, the path choice, the window and the random share.
 - `e2e/` loads every scenario page in Chrome on both paths and checks the effect it exists for. For example LCP of 6 s or more, CLS of 0.25 or more (also at 1920 x 1080), the backend error text, the JS error and the clickpath. It starts its own server on port 3101.
 - The `/timeout` test waits 61 s and is tagged `@slow`.
-- `BASE_URL=https://synthetic-test-site.vercel.app npm run test:browser -- --grep-invert @slow` runs the browser tests against the live site, which also covers what Vercel changes, such as compression. Treat it as a manual check: the good-path time limits can fail when Vercel starts the function cold.
+- `HEADLESS=true BASE_URL=https://synthetic-test-site.vercel.app npm run test:browser -- --grep-invert @slow` runs the browser tests against the live site, which also covers what Vercel changes, such as compression. Treat it as a manual check: the good-path time limits can fail when Vercel starts the function cold.
 
 There is no CI, because GitHub's runners can't reach Dynatrace's internal npm registry, which the lock file uses and the company rules require. Instead, `.githooks/pre-push` runs the typecheck, the handler tests and the browser tests except `@slow` before every push, in about 15 s. It tests the working tree. `git push --no-verify` skips it.
 
@@ -48,7 +48,7 @@ Each page shows a bar saying which path this load took and why, with links to fo
 | `/` | nothing | Index of scenarios; a stable baseline |
 | `/lcp` | Largest Contentful Paint | Hero image held 6–10 s |
 | `/cls` | Cumulative Layout Shift | Two banners a full window high are inserted above all the content, 1.5 s and 2 s after load |
-| `/ttfb` | Time to first byte | HTML held 3–8 s |
+| `/ttfb` | Time to first byte | HTML held 3–8 s. On Vercel, browsers see the first byte after about 0.3 s (see below) |
 | `/backend` | Failed backend request | `/api/data` returns 500; the page shows "Failed to load" instead of "Data loaded" |
 | `/js-error` | JavaScript errors | Uncaught error 0.5 s after load |
 | `/content` | Content validation | "All systems normal" is replaced by "Degraded service" |
@@ -61,6 +61,10 @@ Each page shows a bar saying which path this load took and why, with links to fo
 | `/api/redirect?n=5` | Redirects | A chain of n hops (0–20), every request |
 
 Not covered: certificate expiry (Vercel manages the vercel.app certificate), Total Blocking Time (synthetic doesn't collect it) and logins.
+
+### TTFB on Vercel
+
+Vercel answers browsers with an empty `103 Early Hints` response after about 0.3 s, then sends the real response once the delay is over. Chrome counts the 103 as the first byte, and so does the standard browser TTFB ([web.dev](https://web.dev/articles/ttfb), [MDN](https://developer.mozilla.org/en-US/docs/Glossary/Time_To_First_Byte)). So in a browser, `/ttfb` slows FCP, LCP and load time, but its TTFB reads about 0.3 s. The delay shows in `finalResponseHeadersStart`, which the browser test checks. HTTP monitors and curl get no 103 and see the full delay. Whether Dynatrace's browser TTFB counts the 103 is not checked yet; the first `/ttfb` browser monitor will show it. Vercel has no setting to turn the 103 off that we know of.
 
 ## Monitors to aim at it
 
