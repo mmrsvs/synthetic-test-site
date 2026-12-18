@@ -8,12 +8,14 @@ A small site on Vercel for Dynatrace synthetic monitors to test against. Live at
 npm install
 npm test
 npm run typecheck
-npx vercel login   # once per machine
+npx vercel login   # once per machine, for the two commands below
 npm run dev        # http://localhost:3000
-npm run deploy     # builds here, then uploads to production
+npm run deploy     # builds here and uploads to production, without a push
 ```
 
-One function, `api/index.ts`, serves every path through the rewrite in `vercel.json` and hands the request to `src/index.ts`. The deploy builds on this machine (`vercel build`, then `vercel deploy --prebuilt`) because the packages come from Dynatrace's internal registry, which Vercel's build servers can't reach. The function itself needs no packages.
+A push to `main` deploys to production, and a push to any other branch makes a preview deployment behind Vercel's sign-in. Vercel builds these on its own servers.
+
+One function, `api/index.ts`, serves every path through the rewrite in `vercel.json` and hands the request to `src/index.ts`. It needs no packages to run. The project's environment variable `NPM_CONFIG_OMIT=dev` makes npm on Vercel skip the dev-only packages, because the lock file points at Dynatrace's internal registry, which Vercel can't reach. A new runtime dependency would break that build; keep the function dependency-free.
 
 ## Controlling a page
 
