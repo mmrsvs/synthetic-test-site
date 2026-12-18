@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "node scripts/serve.mjs",
     "deploy": "vercel build --prod && vercel deploy --prebuilt --prod",
+    "monitors": "node --env-file=.env scripts/monitors.mjs",
     "test": "vitest run --dir test",
     "test:browser": "playwright test",
     "typecheck": "tsc",

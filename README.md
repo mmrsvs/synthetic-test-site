@@ -70,8 +70,8 @@ Vercel answers browsers with an empty `103 Early Hints` response after about 0.3
 
 Settings on every monitor:
 
-- Turn **retry on error** off. It is on by default and only the second result counts, which hides one-off failures.
-- Turn **Bypass Content Security Policy** on, since the site sends a CSP.
+- Browser monitors: turn **retry on error** off. It is on by default and only the second result counts, which hides one-off failures. HTTP and network availability monitors don't have it.
+- Browser monitors: turn **Bypass Content Security Policy** on, since the site sends a CSP.
 - Run from a public location, every 5 minutes.
 - Pick the pattern with the URL: the bare URL for the default, `?rate=0` for clean hourly incidents only, `?period=0` for scattered failures only.
 
@@ -88,6 +88,18 @@ Settings on every monitor:
 | `/api/slow` | HTTP | Response time threshold |
 | `/api/redirect?n=5` | HTTP | none; read `redirects_count` |
 | `synthetic-test-site.vercel.app` | Network availability (TCP 443, DNS) | Private (ActiveGate) location only |
+
+### Creating them through the API
+
+`npm run monitors` creates or updates the four HTTP monitors from the table through the platform Synthetic API (`/platform/synthetic/v1`, early adopter). It also creates the network availability monitor if the tenant has a private location with a healthy node. Browser monitors are still created by hand.
+
+1. Create a platform token for the tenant's account and environment with `synthetic:monitors:read`, `synthetic:monitors:write` and `synthetic:locations:read`. Give it an expiry date and revoke it after use.
+2. Put it in `.env` (gitignored):
+   ```
+   DT_ENV_URL=https://<tenant>.apps.dynatrace.com
+   DT_API_TOKEN=<platform token>
+   ```
+3. Run `npm run monitors`, or `npm run monitors -- /api/status` for one monitor. Monitors are matched by name, so a re-run updates them. A new monitor appears in the list a few seconds after it's created, so wait a minute between runs.
 
 ### What fails a run
 
