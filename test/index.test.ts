@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import site from '../src/index'
 
-beforeEach(() => vi.useFakeTimers())
+// A minute outside the default periodic window (the first 10 minutes of every hour, UTC),
+// so only the random share and forced modes decide the path.
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-18T10:30:00Z'))
+})
 afterEach(() => vi.useRealTimers())
 
 /** Runs a request to the end, skipping the server's delays, and reports how long they would have taken. */
@@ -21,7 +26,7 @@ const cases: Array<[path: string, ok: Expectation, bad: Expectation]> = [
   ['/backend', { status: 200, body: /api\/data\?mode=ok/ }, { status: 200, body: /api\/data\?mode=bad/ }],
   ['/js-error', { status: 200, body: /^(?![\s\S]*throw new Error)/ }, { status: 200, body: /throw new Error/ }],
   ['/content', { status: 200, body: /All systems normal/ }, { status: 200, body: /Degraded service/ }],
-  ['/heavy', { status: 200, body: /tile\?n=29&delay=0"/ }, { status: 200, body: /tile\?n=29&delay=\d{3,4}"/ }],
+  ['/heavy', { status: 200, body: /tile\?n=29&amp;delay=0"/ }, { status: 200, body: /tile\?n=29&amp;delay=\d{3,4}"/ }],
   ['/checkout/2', { status: 200, body: /id="continue"/ }, { status: 200, body: /^(?![\s\S]*id="continue")/ }],
   ['/api/status', { status: 200, body: /"status":200/ }, { status: [500, 503], body: /"status":50[03]/ }],
   ['/api/data', { status: 200, body: /"items"/ }, { status: 500, body: /"error"/ }],
@@ -61,6 +66,47 @@ describe('rate', () => {
   it('never misbehaves at rate 0 and always at rate 1', async () => {
     expect((await get('/content?rate=0')).response.headers.get('x-scenario')).toBe('ok')
     expect((await get('/content?rate=1')).response.headers.get('x-scenario')).toBe('bad')
+  })
+})
+
+describe('periodic window', () => {
+  const scenario = async (path: string) => (await get(path)).response.headers.get('x-scenario')
+
+  it('is bad inside the window and good after it', async () => {
+    vi.setSystemTime(new Date('2026-12-18T10:05:00Z'))
+    expect(await scenario('/content?rate=0')).toBe('bad')
+    vi.setSystemTime(new Date('2026-12-18T10:15:00Z'))
+    expect(await scenario('/content?rate=0')).toBe('ok')
+  })
+
+  it('follows a custom period and window, and turns off with period=0', async () => {
+    vi.setSystemTime(new Date('2026-12-18T10:25:00Z'))
+    expect(await scenario('/content?rate=0&period=30&window=5')).toBe('ok')
+    vi.setSystemTime(new Date('2026-12-18T10:32:00Z'))
+    expect(await scenario('/content?rate=0&period=30&window=5')).toBe('bad')
+    expect(await scenario('/content?rate=0&period=0')).toBe('ok')
+  })
+
+  it('leaves pages that never misbehave alone', async () => {
+    vi.setSystemTime(new Date('2026-12-18T10:05:00Z'))
+    expect(await scenario('/checkout/1')).toBe('ok')
+  })
+})
+
+describe('path bar', () => {
+  it('says which path a load took and why', async () => {
+    const { body } = await get('/cls?mode=bad')
+    expect(body).toContain('This load took the bad path</strong> (forced with ?mode=bad)')
+    expect(body).toContain('href="?rate=0">Window only')
+  })
+
+  it('does not repeat the text a content check looks for', async () => {
+    expect((await get('/content?mode=bad')).body).not.toContain('All systems normal')
+  })
+
+  it('carries the path parameters from checkout step 1 to step 2 and drops others', async () => {
+    const { body } = await get('/checkout/1?mode=bad&period=60&utm=x')
+    expect(body).toContain('href="/checkout/2?mode=bad&amp;period=60"')
   })
 })
 

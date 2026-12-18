@@ -1,8 +1,16 @@
 // A test target for Dynatrace synthetic monitors, served by one function. Each route degrades one
-// metric on a share of requests (`rate`), or always/never with `mode=bad|ok`.
+// metric in a repeating time window (`period`, `window`) and on a random share of other loads
+// (`rate`), or always/never (`mode=bad|ok`).
 
-type Context = { url: URL; bad: boolean; nonce: string }
-type Route = { rate: number; handle: (context: Context) => Response | Promise<Response> }
+type Route = {
+  rate: number
+  /** What the bad path breaks; routes with it are listed on the index and pages show the path bar. */
+  breaks?: string
+  /** Where the index links to, when not the route itself. */
+  link?: string
+  handle: (context: Context) => Response | Promise<Response>
+}
+type Context = { url: URL; route: Route; bad: boolean; how: string; nonce: string }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -14,12 +22,33 @@ function intParam(url: URL, name: string, fallback: number, max: number) {
   return Number.isNaN(value) ? fallback : clamp(value, 0, max)
 }
 
-function isBad(url: URL, defaultRate: number) {
+/**
+ * Whether this request takes the bad path, and a sentence on why: inside the periodic window,
+ * or picked at random outside it. A route with a default rate of 0 never misbehaves.
+ */
+function decide(url: URL, defaultRate: number) {
   const mode = url.searchParams.get('mode')
-  if (mode === 'ok') return false
-  if (mode === 'bad') return true
-  const rate = Number.parseFloat(url.searchParams.get('rate') ?? '')
-  return Math.random() < (Number.isNaN(rate) ? defaultRate : clamp(rate, 0, 1))
+  if (mode === 'ok' || mode === 'bad') return { bad: mode === 'bad', how: `forced with ?mode=${mode}` }
+  if (defaultRate === 0) return { bad: false, how: 'this page never misbehaves' }
+
+  const period = intParam(url, 'period', 60, 24 * 60)
+  const windowMinutes = intParam(url, 'window', Math.ceil(period / 6), period)
+  // Minutes counted from the Unix epoch, so a 60-minute period starts on the hour (UTC).
+  const inWindow = period > 0 && Math.floor(Date.now() / 60_000) % period < windowMinutes
+  const rateParam = Number.parseFloat(url.searchParams.get('rate') ?? '')
+  const rate = Number.isNaN(rateParam) ? defaultRate : clamp(rateParam, 0, 1)
+  const picked = !inWindow && Math.random() < rate
+
+  const why = inWindow ? 'inside the periodic window' : picked ? 'picked at random' : 'outside the window and not picked at random'
+  const windowRule =
+    period > 0 && windowMinutes > 0 ? `bad for the first ${windowMinutes} of every ${period} minutes UTC` : 'no periodic window'
+  return { bad: inWindow || picked, how: `${why}; ${windowRule}, plus ${Math.round(rate * 100)}% of other loads at random` }
+}
+
+/** The query parameters that choose a path, to carry from one page of a flow to the next. */
+function pathParams(url: URL) {
+  const kept = new URLSearchParams([...url.searchParams].filter(([name]) => ['mode', 'rate', 'period', 'window'].includes(name)))
+  return kept.size ? `?${kept.toString().replaceAll('&', '&amp;')}` : ''
 }
 
 /** Every response says which path it took and is never cached, so each monitor run reaches the function. */
@@ -40,14 +69,24 @@ main{max-width:960px;margin:0 auto;padding:24px}h1{font-size:36px;line-height:1.
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;border-bottom:1px solid #ddd}
 .hero{display:block;width:100%;height:auto}.tiles{display:flex;flex-wrap:wrap;gap:8px}
 .banner{height:50vh;background:#ff4a1c;color:#fff;padding:24px;font-size:24px}
-.button{display:inline-block;padding:12px 20px;background:#1d2bd8;color:#fff;text-decoration:none;border-radius:4px}`
+.button{display:inline-block;padding:12px 20px;background:#1d2bd8;color:#fff;text-decoration:none;border-radius:4px}
+.path{margin:0 0 24px;padding:12px 16px;border-left:6px solid #1a7f37;background:#eef7f0;font-size:15px}
+.path.bad{border-color:#ff4a1c;background:#fff1ec}.path p{margin:0 0 4px}.path a{margin-right:12px}`
+
+/** Says which path this load took, why, and how to force one. Static, so it never shifts the layout. */
+function pathBar({ url, route, bad, how }: Context) {
+  if (!route.breaks) return ''
+  return `<div class="path${bad ? ' bad' : ''}"><p><strong>This load took the ${bad ? 'bad' : 'good'} path</strong> (${how}).</p>
+<p>The bad path breaks ${route.breaks}.</p>
+<p><a href="?mode=bad">Force bad</a><a href="?mode=ok">Force good</a><a href="?rate=0">Window only</a><a href="?period=0">Random only</a><a href="${url.pathname}">Default</a></p></div>`
+}
 
 function page(context: Context, title: string, body: string, script = '') {
   const { nonce } = context
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style nonce="${nonce}">${CSS}</style></head><body>
-<header><a href="/">Synthetic test site</a></header><main><h1>${title}</h1>${body}</main>
+<header><a href="/">Synthetic test site</a></header><main>${pathBar(context)}<h1>${title}</h1>${body}</main>
 ${script ? `<script nonce="${nonce}">${script}</script>` : ''}</body></html>`
   const csp = [
     "default-src 'self'",
@@ -79,39 +118,28 @@ async function asset(context: Context, image: string) {
   return respond(context, image, { type: 'image/svg+xml' })
 }
 
-const SCENARIOS: Array<[path: string, breaks: string]> = [
-  ['/lcp', 'Largest Contentful Paint: hero image held 6–10 s'],
-  ['/cls', 'Cumulative Layout Shift: banner pushes the content down after 1.5 s'],
-  ['/ttfb', 'Time to first byte: HTML held 3–8 s'],
-  ['/backend', 'Failed backend request: /api/data returns 500, page shows "Failed to load"'],
-  ['/js-error', 'JavaScript error: uncaught error after load'],
-  ['/content', 'Content validation: "All systems normal" is missing'],
-  ['/timeout', 'Timeout: HTML held 75 s'],
-  ['/heavy', 'Load time: 30 images, each held up to 1.5 s'],
-  ['/checkout/1', 'Clickpath: "Continue" button missing on step 2'],
-  ['/api/status', 'HTTP status: 500 or 503 (?code= forces one)'],
-  ['/api/data', 'HTTP status: 500'],
-  ['/api/slow', 'HTTP response time: JSON held 2–6 s'],
-  ['/api/redirect?n=5', 'Redirects: a chain of n hops (always)'],
-]
-
-const index = (context: Context) =>
-  page(
+const index = (context: Context) => {
+  const rows = Object.entries(ROUTES)
+    .filter(([, route]) => route.breaks)
+    .map(([path, route]) => `<tr><td><a href="${route.link ?? path}">${route.link ?? path}</a></td><td>${route.breaks}</td></tr>`)
+  return page(
     context,
     'Synthetic test site',
-    `<p>Each page degrades one metric on 20% of requests. Add <code>?rate=0.5</code> to change the share,
-<code>?mode=bad</code> or <code>?mode=ok</code> to force a path. The <code>x-scenario</code> header says which path a response took.</p>
-<table><thead><tr><th>Page</th><th>What breaks</th></tr></thead><tbody>
-${SCENARIOS.map(([path, breaks]) => `<tr><td><a href="${path}">${path}</a></td><td>${breaks}</td></tr>`).join('')}
-</tbody></table>`,
+    `<p>Each page has a bad path that degrades one metric. By default a page takes it for the first 10 minutes of every hour (UTC)
+and on 20% of other loads at random, so about 1 in 3 loads. Change the window with <code>?period=</code> and <code>?window=</code> (minutes,
+<code>period=0</code> turns it off), the random share with <code>?rate=</code> (<code>0</code> turns it off), or force a path with
+<code>?mode=bad</code> / <code>?mode=ok</code>. Each page says which path it took, and so does the <code>x-scenario</code> response header.</p>
+<table><thead><tr><th>Page</th><th>What the bad path breaks</th></tr></thead><tbody>${rows.join('')}</tbody></table>`,
   )
+}
 
 const checkout = (step: number) => (context: Context) => {
   const next = step < 3 && !(step === 2 && context.bad)
+  const note = step === 1 ? '<p>Step 2 decides the path. Parameters on this page carry over to it.</p>' : ''
   const body =
     step === 3
       ? '<p id="result">Order placed</p>'
-      : `<p>Step ${step} of 3.</p>${next ? `<a id="continue" class="button" href="/checkout/${step + 1}">Continue</a>` : ''}`
+      : `<p>Step ${step} of 3.</p>${note}${next ? `<a id="continue" class="button" href="/checkout/${step + 1}${pathParams(context.url)}">Continue</a>` : ''}`
   return page(context, `Checkout step ${step}`, body)
 }
 
@@ -119,6 +147,7 @@ const ROUTES: Record<string, Route> = {
   '/': { rate: 0, handle: index },
   '/lcp': {
     rate: 0.2,
+    breaks: 'Largest Contentful Paint: the hero image is held 6–10 s',
     handle: (context) =>
       page(
         context,
@@ -128,6 +157,7 @@ const ROUTES: Record<string, Route> = {
   },
   '/cls': {
     rate: 0.2,
+    breaks: 'Cumulative Layout Shift: a banner pushes the content down 1.5 s after load',
     handle: (context) =>
       page(
         context,
@@ -140,6 +170,7 @@ const ROUTES: Record<string, Route> = {
   },
   '/ttfb': {
     rate: 0.2,
+    breaks: 'time to first byte: the HTML is held 3–8 s',
     handle: async (context) => {
       if (context.bad) await sleep(between(3000, 8000))
       return page(context, 'Time to first byte', '<p>Page served.</p>')
@@ -147,6 +178,7 @@ const ROUTES: Record<string, Route> = {
   },
   '/backend': {
     rate: 0.2,
+    breaks: 'a backend request: /api/data returns 500 and the page shows an error',
     handle: (context) =>
       page(
         context,
@@ -160,6 +192,7 @@ const ROUTES: Record<string, Route> = {
   },
   '/js-error': {
     rate: 0.2,
+    breaks: 'JavaScript: an uncaught error is thrown after load',
     handle: (context) =>
       page(
         context,
@@ -170,33 +203,42 @@ const ROUTES: Record<string, Route> = {
   },
   '/content': {
     rate: 0.2,
+    // Never quote the status text here: the bar would then pass a content check on the bad path.
+    breaks: 'content validation: the expected status text is replaced',
     handle: (context) =>
       page(context, 'Content check', `<p id="state">${context.bad ? 'Degraded service' : 'All systems normal'}</p>`),
   },
   '/timeout': {
     rate: 0.2,
+    breaks: 'availability: the HTML is held 75 s, past the browser monitor’s 60 s wait',
     handle: async (context) => {
-      // Longer than the browser monitor's 60 s page-load wait.
       if (context.bad) await sleep(75_000)
       return page(context, 'Timeout', '<p>Page served.</p>')
     },
   },
   '/heavy': {
     rate: 0.2,
+    breaks: 'load time: 30 images are each held up to 1.5 s',
     handle: (context) => {
       const tiles = Array.from(
         { length: 30 },
         (_, tile) =>
-          `<img src="/asset/tile?n=${tile}&delay=${context.bad ? between(200, 1500) : 0}" width="120" height="80" alt="Tile ${tile + 1}">`,
+          `<img src="/asset/tile?n=${tile}&amp;delay=${context.bad ? between(200, 1500) : 0}" width="120" height="80" alt="Tile ${tile + 1}">`,
       )
       return page(context, 'Heavy page', `<div class="tiles">${tiles.join('')}</div>`)
     },
   },
   '/checkout/1': { rate: 0, handle: checkout(1) },
-  '/checkout/2': { rate: 0.2, handle: checkout(2) },
+  '/checkout/2': {
+    rate: 0.2,
+    link: '/checkout/1',
+    breaks: 'a clickpath: step 2 has no button to the next step',
+    handle: checkout(2),
+  },
   '/checkout/3': { rate: 0, handle: checkout(3) },
   '/api/status': {
     rate: 0.2,
+    breaks: 'the HTTP status: 500 or 503 (?code= forces one)',
     handle: (context) => {
       const forced = intParam(context.url, 'code', 0, 599)
       if (forced >= 200) return json(context, { status: forced }, forced)
@@ -206,11 +248,13 @@ const ROUTES: Record<string, Route> = {
   },
   '/api/data': {
     rate: 0.2,
+    breaks: 'the HTTP status: 500',
     handle: (context) =>
       context.bad ? json(context, { error: 'Backend unavailable' }, 500) : json(context, { items: [1, 2, 3] }),
   },
   '/api/slow': {
     rate: 0.2,
+    breaks: 'HTTP response time: the JSON is held 2–6 s',
     handle: async (context) => {
       if (context.bad) await sleep(between(2000, 6000))
       return json(context, { ok: true })
@@ -218,6 +262,8 @@ const ROUTES: Record<string, Route> = {
   },
   '/api/redirect': {
     rate: 0,
+    link: '/api/redirect?n=5',
+    breaks: 'nothing; every request redirects n times (0–20)',
     handle: (context) => {
       const hops = intParam(context.url, 'n', 0, 20)
       if (hops === 0) return json(context, { arrived: true })
@@ -233,6 +279,6 @@ export default {
     const url = new URL(request.url)
     const route = ROUTES[url.pathname]
     if (!route) return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
-    return route.handle({ url, bad: isBad(url, route.rate), nonce: crypto.randomUUID() })
+    return route.handle({ url, route, ...decide(url, route.rate), nonce: crypto.randomUUID() })
   },
 }

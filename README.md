@@ -19,12 +19,16 @@ One function, `api/index.ts`, serves every path through the rewrite in `vercel.j
 
 ## Controlling a page
 
-| Parameter | Effect |
-|---|---|
-| `rate=0.5` | Share of requests that take the bad path, 0 to 1. Default 0.2 on scenario pages |
-| `mode=bad` / `mode=ok` | Always / never take the bad path. Use it to check a monitor by hand |
+By default a scenario page takes its bad path for the **first 10 minutes of every hour (UTC)** and on **20% of other loads at random**. That's about 1 in 3 loads, and on a 5-minute monitor every hour starts with two bad runs in a row.
 
-Every response carries `x-scenario: ok|bad` and `cache-control: no-store`.
+| Parameter | Effect | Default |
+|---|---|---|
+| `period=60` | Length of the repeating cycle in minutes, counted on the UTC clock. `0` turns the window off | 60 |
+| `window=10` | Bad minutes at the start of each cycle | `period / 6`, rounded up |
+| `rate=0.2` | Share of loads outside the window that take the bad path, 0 to 1. `0` turns it off | 0.2 |
+| `mode=bad` / `mode=ok` | Always / never take the bad path, ignoring the others. Use it to check a monitor by hand | none |
+
+Each page shows a bar saying which path this load took and why, with links to force a path. Every response also carries `x-scenario: ok|bad` and `cache-control: no-store`. The checkout flow carries these parameters from step 1 to step 2.
 
 ## Scenarios
 
@@ -39,7 +43,7 @@ Every response carries `x-scenario: ok|bad` and `cache-control: no-store`.
 | `/content` | Content validation | "All systems normal" is replaced by "Degraded service" |
 | `/timeout` | Availability (timeout) | HTML held 75 s, past the browser monitor's 60 s page-load wait |
 | `/heavy` | Load time, waterfall | 30 images, each held 0.2–1.5 s |
-| `/checkout/1` → `/2` → `/3` | Clickpath step | No "Continue" button (`#continue`) on step 2 |
+| `/checkout/1` → `/2` → `/3` | Clickpath step | No "Continue" button (`#continue`) on step 2. Step 2 decides the path |
 | `/api/status` | HTTP status | 500 or 503. `?code=404` always returns that code |
 | `/api/data` | HTTP status | 500 |
 | `/api/slow` | HTTP response time | JSON held 2–6 s |
@@ -54,6 +58,7 @@ Settings on every monitor:
 - Turn **retry on error** off. It is on by default and only the second result counts, which hides one-off failures.
 - Turn **Bypass Content Security Policy** on, since the site sends a CSP.
 - Run from a public location, every 5 minutes.
+- Pick the pattern with the URL: the bare URL for the default, `?rate=0` for clean hourly incidents only, `?period=0` for scattered failures only.
 
 | Target | Monitor | Validation |
 |---|---|---|
