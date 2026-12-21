@@ -163,11 +163,17 @@ test.describe('/heavy', () => {
 })
 
 test.describe('/checkout', () => {
-  test('bad path: step 2 has no way on', async ({ page }) => {
-    await page.goto('/checkout/1?mode=bad')
-    await page.locator('#continue').click()
-    await expect(page.getByRole('heading', { name: 'Checkout step 2' })).toBeVisible()
-    await expect(page.locator('#continue')).toHaveCount(0)
+  for (const step of [1, 2]) {
+    test(`bad path: step ${step} has no way on`, async ({ page }) => {
+      await page.goto(`/checkout/${step}?mode=bad`)
+      await expect(page.getByRole('heading', { name: `Checkout step ${step}` })).toBeVisible()
+      await expect(page.locator('#continue')).toHaveCount(0)
+    })
+  }
+
+  test('bad path: step 3 reports the order failed', async ({ page }) => {
+    await page.goto('/checkout/3?mode=bad')
+    await expect(page.locator('#result')).toHaveText('Order failed')
   })
 
   test('good path: the clickpath reaches the order', async ({ page }) => {
@@ -190,7 +196,7 @@ test.describe('/timeout', () => {
 })
 
 // /timeout is left out: its bad path holds the page for 75 s.
-const BAR_PAGES = ['/lcp', '/cls', '/ttfb', '/backend', '/js-error', '/content', '/heavy', '/checkout/2']
+const BAR_PAGES = ['/lcp', '/cls', '/ttfb', '/backend', '/js-error', '/content', '/heavy', '/checkout/1', '/checkout/2', '/checkout/3']
 
 test.describe('path bar', () => {
   for (const path of BAR_PAGES) {

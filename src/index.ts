@@ -4,6 +4,8 @@
 
 type Route = {
   rate: number
+  /** Default for ?period= when not 60 minutes; 0 leaves only the random share. */
+  period?: number
   /** What the bad path breaks; routes with it are listed on the index and pages show the path bar. */
   breaks?: string
   /** Where the index links to, when not the route itself. */
@@ -26,12 +28,12 @@ function intParam(url: URL, name: string, fallback: number, max: number) {
  * Whether this request takes the bad path, and a sentence on why: inside the periodic window,
  * or picked at random outside it. A route with a default rate of 0 never misbehaves.
  */
-function decide(url: URL, defaultRate: number) {
+function decide(url: URL, { rate: defaultRate, period: defaultPeriod = 60 }: Route) {
   const mode = url.searchParams.get('mode')
   if (mode === 'ok' || mode === 'bad') return { bad: mode === 'bad', how: `forced with ?mode=${mode}` }
   if (defaultRate === 0) return { bad: false, how: 'this page never misbehaves' }
 
-  const period = intParam(url, 'period', 60, 24 * 60)
+  const period = intParam(url, 'period', defaultPeriod, 24 * 60)
   const windowMinutes = intParam(url, 'window', Math.ceil(period / 6), period)
   // Minutes counted from the Unix epoch, so a 60-minute period starts on the hour (UTC).
   const inWindow = period > 0 && Math.floor(Date.now() / 60_000) % period < windowMinutes
@@ -130,20 +132,23 @@ const index = (context: Context) => {
     `<p>Each page has a bad path that degrades one metric. By default a page takes it for the first 10 minutes of every hour (UTC)
 and on 20% of other loads at random, so about 1 in 3 loads. Change the window with <code>?period=</code> and <code>?window=</code> (minutes,
 <code>period=0</code> turns it off), the random share with <code>?rate=</code> (<code>0</code> turns it off), or force a path with
-<code>?mode=bad</code> / <code>?mode=ok</code>. Each page says which path it took, and so does the <code>x-scenario</code> response header.</p>
+<code>?mode=bad</code> / <code>?mode=ok</code>. Each page says which path it took, and so does the <code>x-scenario</code> response header.
+The checkout steps have no window: each fails on 20% of loads on its own, so about half of all checkouts fail.</p>
 <table><thead><tr><th>Page</th><th>What the bad path breaks</th></tr></thead><tbody>${rows.join('')}</tbody></table>`,
   )
 }
 
+/** A checkout step. Each step rolls its own path, so any of them can break a run. */
 const checkout = (step: number) => (context: Context) => {
-  const next = step < 3 && !(step === 2 && context.bad)
-  const note = step === 1 ? '<p>Step 2 decides the path. Parameters on this page carry over to it.</p>' : ''
   const body =
     step === 3
-      ? '<p id="result">Order placed</p>'
-      : `<p>Step ${step} of 3.</p>${note}${next ? `<a id="continue" class="button" href="/checkout/${step + 1}${pathParams(context.url)}">Continue</a>` : ''}`
+      ? `<p id="result">${context.bad ? 'Order failed' : 'Order placed'}</p>`
+      : `<p>Step ${step} of 3.</p>${context.bad ? '' : `<a id="continue" class="button" href="/checkout/${step + 1}${pathParams(context.url)}">Continue</a>`}`
   return page(context, `Checkout step ${step}`, body)
 }
+
+// Checkout has no hourly window by default, so its failures can't be predicted.
+const CHECKOUT = { rate: 0.2, period: 0 }
 
 /** Mock rows /api/data returns on its good path and /backend renders. */
 const ORDERS = [
@@ -255,14 +260,10 @@ fetch('/api/data?mode=${context.bad ? 'bad' : 'ok'}')
       return page(context, 'Heavy page', `<div class="tiles">${tiles.join('')}</div>`)
     },
   },
-  '/checkout/1': { rate: 0, handle: checkout(1) },
-  '/checkout/2': {
-    rate: 0.2,
-    link: '/checkout/1',
-    breaks: 'a clickpath: step 2 has no button to the next step',
-    handle: checkout(2),
-  },
-  '/checkout/3': { rate: 0, handle: checkout(3) },
+  '/checkout/1': { ...CHECKOUT, breaks: 'a clickpath: step 1 has no button to the next step', handle: checkout(1) },
+  '/checkout/2': { ...CHECKOUT, breaks: 'a clickpath: step 2 has no button to the next step', handle: checkout(2) },
+  // Never quote the success text here: the bar would then pass a content check on the bad path.
+  '/checkout/3': { ...CHECKOUT, breaks: 'a clickpath: step 3 reports that the order failed', handle: checkout(3) },
   '/api/status': {
     rate: 0.2,
     breaks: 'the HTTP status: 500 or 503 (?code= forces one)',
@@ -308,6 +309,6 @@ export default {
     const url = new URL(request.url)
     const route = ROUTES[url.pathname]
     if (!route) return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
-    return route.handle({ url, route, ...decide(url, route.rate), nonce: crypto.randomUUID() })
+    return route.handle({ url, route, ...decide(url, route), nonce: crypto.randomUUID() })
   },
 }

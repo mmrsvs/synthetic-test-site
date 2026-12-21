@@ -27,7 +27,9 @@ const cases: Array<[path: string, ok: Expectation, bad: Expectation]> = [
   ['/js-error', { status: 200, body: /^(?![\s\S]*throw new Error)/ }, { status: 200, body: /throw new Error/ }],
   ['/content', { status: 200, body: /All systems normal/ }, { status: 200, body: /Degraded service/ }],
   ['/heavy', { status: 200, body: /tile\?n=29&amp;delay=0"/ }, { status: 200, body: /tile\?n=29&amp;delay=\d{3,4}"/ }],
+  ['/checkout/1', { status: 200, body: /id="continue"/ }, { status: 200, body: /^(?![\s\S]*id="continue")/ }],
   ['/checkout/2', { status: 200, body: /id="continue"/ }, { status: 200, body: /^(?![\s\S]*id="continue")/ }],
+  ['/checkout/3', { status: 200, body: /Order placed/ }, { status: 200, body: /^(?![\s\S]*Order placed)[\s\S]*Order failed/ }],
   ['/api/status', { status: 200, body: /"status":200/ }, { status: [500, 503], body: /"status":50[03]/ }],
   ['/api/data', { status: 200, body: /"customer"/ }, { status: [500, 502, 503, 504], body: /"error"/ }],
 ]
@@ -89,7 +91,13 @@ describe('periodic window', () => {
 
   it('leaves pages that never misbehave alone', async () => {
     vi.setSystemTime(new Date('2026-12-18T10:05:00Z'))
-    expect(await scenario('/checkout/1')).toBe('ok')
+    expect(await scenario('/')).toBe('ok')
+  })
+
+  it('is off for checkout unless asked for', async () => {
+    vi.setSystemTime(new Date('2026-12-18T10:05:00Z'))
+    expect(await scenario('/checkout/2?rate=0')).toBe('ok')
+    expect(await scenario('/checkout/2?rate=0&period=60')).toBe('bad')
   })
 })
 
@@ -105,8 +113,8 @@ describe('path bar', () => {
   })
 
   it('carries the path parameters from checkout step 1 to step 2 and drops others', async () => {
-    const { body } = await get('/checkout/1?mode=bad&period=60&utm=x')
-    expect(body).toContain('href="/checkout/2?mode=bad&amp;period=60"')
+    const { body } = await get('/checkout/1?mode=ok&period=60&utm=x')
+    expect(body).toContain('href="/checkout/2?mode=ok&amp;period=60"')
   })
 })
 
