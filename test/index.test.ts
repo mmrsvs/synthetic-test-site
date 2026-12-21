@@ -29,7 +29,7 @@ const cases: Array<[path: string, ok: Expectation, bad: Expectation]> = [
   ['/heavy', { status: 200, body: /tile\?n=29&amp;delay=0"/ }, { status: 200, body: /tile\?n=29&amp;delay=\d{3,4}"/ }],
   ['/checkout/2', { status: 200, body: /id="continue"/ }, { status: 200, body: /^(?![\s\S]*id="continue")/ }],
   ['/api/status', { status: 200, body: /"status":200/ }, { status: [500, 503], body: /"status":50[03]/ }],
-  ['/api/data', { status: 200, body: /"items"/ }, { status: 500, body: /"error"/ }],
+  ['/api/data', { status: 200, body: /"customer"/ }, { status: [500, 502, 503, 504], body: /"error"/ }],
 ]
 
 describe.each(cases)('%s', (path, ok, bad) => {

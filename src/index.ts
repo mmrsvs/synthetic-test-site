@@ -71,7 +71,9 @@ table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;bord
 .fill{min-height:100vh}.banner{height:100vh;background:#ff4a1c;color:#fff;padding:24px;font-size:24px}
 .button{display:inline-block;padding:12px 20px;background:#1d2bd8;color:#fff;text-decoration:none;border-radius:4px}
 .path{margin:0 0 24px;padding:12px 16px;border-left:6px solid #1a7f37;background:#eef7f0;font-size:15px}
-.path.bad{border-color:#ff4a1c;background:#fff1ec}.path p{margin:0 0 4px}.path a{margin-right:12px}`
+.path.bad{border-color:#ff4a1c;background:#fff1ec}.path p{margin:0 0 4px}.path a{margin-right:12px}
+.loader::before{content:'';display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:3px solid #ddd;border-top-color:#1d2bd8;border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}`
 
 /** Says which path this load took, why, and how to force one. Static, so it never shifts the layout. */
 function pathBar({ url, route, bad, how }: Context) {
@@ -143,6 +145,13 @@ const checkout = (step: number) => (context: Context) => {
   return page(context, `Checkout step ${step}`, body)
 }
 
+/** Mock rows /api/data returns on its good path and /backend renders. */
+const ORDERS = [
+  { id: 1001, customer: 'Northwind Traders', total: 129.5, status: 'Shipped' },
+  { id: 1002, customer: 'Contoso Ltd', total: 42, status: 'Processing' },
+  { id: 1003, customer: 'Fabrikam Inc', total: 310.75, status: 'Delivered' },
+]
+
 const ROUTES: Record<string, Route> = {
   '/': { rate: 0, handle: index },
   '/lcp': {
@@ -183,16 +192,29 @@ setTimeout(addBanner, 2000)`
   },
   '/backend': {
     rate: 0.2,
-    breaks: 'a backend request: /api/data returns 500 and the page shows an error',
+    // Never quote the loaded text here: the bar would then pass a content check on the bad path.
+    breaks: 'a backend request: /api/data returns a 5xx and the page keeps showing its loader',
     handle: (context) =>
       page(
         context,
         'Backend requests',
-        '<p id="status">Loading…</p>',
-        `fetch('/api/data?mode=${context.bad ? 'bad' : 'ok'}')
-  .then((response) => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json() })
-  .then(() => { document.getElementById('status').textContent = 'Data loaded' })
-  .catch(() => { document.getElementById('status').textContent = 'Failed to load' })`,
+        `<p id="status" class="loader">Loading…</p>
+<table id="data" hidden><thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead><tbody></tbody></table>`,
+        // A failed request is swallowed on purpose: the page never says it failed, the loader just stays.
+        `const show = ({ orders }) => {
+  const rows = document.querySelector('#data tbody')
+  for (const order of orders) {
+    const row = rows.insertRow()
+    for (const value of [order.id, order.customer, order.total.toFixed(2), order.status]) row.insertCell().textContent = value
+  }
+  document.getElementById('data').hidden = false
+  const status = document.getElementById('status')
+  status.classList.remove('loader')
+  status.textContent = 'Data loaded'
+}
+fetch('/api/data?mode=${context.bad ? 'bad' : 'ok'}')
+  .then((response) => { if (response.ok) return response.json().then(show) })
+  .catch(() => {})`,
       ),
   },
   '/js-error': {
@@ -253,9 +275,11 @@ setTimeout(addBanner, 2000)`
   },
   '/api/data': {
     rate: 0.2,
-    breaks: 'the HTTP status: 500',
+    breaks: 'the HTTP status: a random 500, 502, 503 or 504',
     handle: (context) =>
-      context.bad ? json(context, { error: 'Backend unavailable' }, 500) : json(context, { items: [1, 2, 3] }),
+      context.bad
+        ? json(context, { error: 'Backend unavailable' }, [500, 502, 503, 504][Math.floor(Math.random() * 4)])
+        : json(context, { orders: ORDERS }),
   },
   '/api/slow': {
     rate: 0.2,

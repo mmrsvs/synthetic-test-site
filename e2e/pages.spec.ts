@@ -103,11 +103,13 @@ test.describe('/ttfb', () => {
 })
 
 test.describe('/backend', () => {
-  test('bad path: /api/data answers 500 and the page shows the error', async ({ page }) => {
+  test('bad path: /api/data answers a 5xx and the page keeps loading', async ({ page }) => {
     const data = page.waitForResponse((response) => response.url().includes('/api/data'))
     await page.goto('/backend?mode=bad')
-    expect((await data).status()).toBe(500)
-    await expect(page.locator('#status')).toHaveText('Failed to load')
+    expect([500, 502, 503, 504]).toContain((await data).status())
+    await page.waitForTimeout(2000)
+    await expect(page.locator('#status')).toHaveText('Loading…')
+    await expect(page.locator('#data')).toBeHidden()
   })
 
   test('good path: /api/data answers 200 and the page shows the data', async ({ page }) => {
@@ -115,6 +117,7 @@ test.describe('/backend', () => {
     await page.goto('/backend?mode=ok')
     expect((await data).status()).toBe(200)
     await expect(page.locator('#status')).toHaveText('Data loaded')
+    await expect(page.locator('#data tbody tr')).toHaveCount(3)
   })
 })
 

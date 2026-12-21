@@ -18,7 +18,7 @@ A push to `main` deploys to production, and a push to any other branch makes a p
 ### Tests
 
 - `test/` checks the HTML and headers each route returns, the path choice, the window and the random share.
-- `e2e/` loads every scenario page in Chrome on both paths and checks the effect it exists for. For example LCP of 6 s or more, CLS of 0.25 or more (also at 1920 x 1080), the backend error text, the JS error and the clickpath. It starts its own server on port 3101.
+- `e2e/` loads every scenario page in Chrome on both paths and checks the effect it exists for. For example LCP of 6 s or more, CLS of 0.25 or more (also at 1920 x 1080), the backend loader that never ends, the JS error and the clickpath. It starts its own server on port 3101.
 - The `/timeout` test waits 61 s and is tagged `@slow`.
 - `HEADLESS=true BASE_URL=https://synthetic-test-site.vercel.app npm run test:browser -- --grep-invert @slow` runs the browser tests against the live site, which also covers what Vercel changes, such as compression. Treat it as a manual check: the good-path time limits can fail when Vercel starts the function cold.
 
@@ -49,14 +49,14 @@ Each page shows a bar saying which path this load took and why, with links to fo
 | `/lcp` | Largest Contentful Paint | Hero image held 6–10 s |
 | `/cls` | Cumulative Layout Shift | Two banners a full window high are inserted above all the content, 1.5 s and 2 s after load |
 | `/ttfb` | Time to first byte | HTML held 3–8 s. On Vercel, browsers see the first byte after about 0.3 s (see below) |
-| `/backend` | Failed backend request | `/api/data` returns 500; the page shows "Failed to load" instead of "Data loaded" |
+| `/backend` | Silent backend failure | `/api/data` returns a random 5xx; the page shows no error, its loader just never ends. On the good path it shows a table of mock orders and "Data loaded" |
 | `/js-error` | JavaScript errors | Uncaught error 0.5 s after load |
 | `/content` | Content validation | "All systems normal" is replaced by "Degraded service" |
 | `/timeout` | Availability (timeout) | HTML held 75 s, past the browser monitor's 60 s page-load wait |
 | `/heavy` | Load time, waterfall | 30 images, each held 0.2–1.5 s |
 | `/checkout/1` → `/2` → `/3` | Clickpath step | No "Continue" button (`#continue`) on step 2. Step 2 decides the path |
 | `/api/status` | HTTP status | 500 or 503. `?code=404` always returns that code |
-| `/api/data` | HTTP status | 500 |
+| `/api/data` | HTTP status | A random 500, 502, 503 or 504 |
 | `/api/slow` | HTTP response time | JSON held 2–6 s |
 | `/api/redirect?n=5` | Redirects | A chain of n hops (0–20), every request |
 
@@ -103,7 +103,7 @@ Settings on every monitor:
 
 ### What fails a run
 
-A browser run fails on a main document 4xx/5xx, a failed content validation, an element that isn't found, or the 60 s page-load wait. A failed XHR or fetch doesn't fail it, which is why `/backend` needs the content check. Performance thresholds raise slowdown problems without failing the run. The docs don't say whether a JavaScript error alone fails a run; `/js-error` answers that.
+A browser run fails on a main document 4xx/5xx, a failed content validation, an element that isn't found, or the 60 s page-load wait. A failed XHR or fetch doesn't fail it, and `/backend` shows no error on the page either, which is why it needs the content check. Performance thresholds raise slowdown problems without failing the run. The docs don't say whether a JavaScript error alone fails a run; `/js-error` answers that.
 
 ## Where the results land in Grail
 
