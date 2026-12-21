@@ -10,6 +10,8 @@ type Route = {
   breaks?: string
   /** Where the index links to, when not the route itself. */
   link?: string
+  /** On a flow's later steps, the page the flow starts at; the index lists only that one. */
+  entry?: string
   handle: (context: Context) => Response | Promise<Response>
 }
 type Context = { url: URL; route: Route; bad: boolean; how: string; nonce: string }
@@ -124,7 +126,7 @@ async function asset(context: Context, image: string) {
 
 const index = (context: Context) => {
   const rows = Object.entries(ROUTES)
-    .filter(([, route]) => route.breaks)
+    .filter(([, route]) => route.breaks && !route.entry)
     .map(([path, route]) => `<tr><td><a href="${route.link ?? path}">${route.link ?? path}</a></td><td>${route.breaks}</td></tr>`)
   return page(
     context,
@@ -138,13 +140,31 @@ The checkout steps have no window: each fails on 20% of loads on its own, so abo
   )
 }
 
+// A small shop's checkout. Every button to the next step has the id `continue`, for the monitor's clicks.
+const CHECKOUT_STEPS = [
+  {
+    title: 'Cart',
+    ok: '<table><tbody><tr><td>1 × Synthetic T-shirt</td><td>€25.00</td></tr><tr><th>Total</th><th>€25.00</th></tr></tbody></table>',
+    bad: '<p>Your cart could not be loaded.</p>',
+    button: 'Continue to payment',
+  },
+  {
+    title: 'Payment',
+    ok: '<p>Ship to: 1 Sample Street, Sampletown</p><p>Pay on delivery. Total €25.00</p>',
+    bad: '<p>Payment service unavailable. Try again later.</p>',
+    button: 'Place order',
+  },
+  { title: 'Confirmation', ok: '<p id="result">Order placed</p>', bad: '<p id="result">Order failed</p>' },
+]
+
 /** A checkout step. Each step rolls its own path, so any of them can break a run. */
 const checkout = (step: number) => (context: Context) => {
-  const body =
-    step === 3
-      ? `<p id="result">${context.bad ? 'Order failed' : 'Order placed'}</p>`
-      : `<p>Step ${step} of 3.</p>${context.bad ? '' : `<a id="continue" class="button" href="/checkout/${step + 1}${pathParams(context.url)}">Continue</a>`}`
-  return page(context, `Checkout step ${step}`, body)
+  const { title, ok, bad, button } = CHECKOUT_STEPS[step - 1]
+  const next =
+    button && !context.bad
+      ? `<p><a id="continue" class="button" href="/checkout/${step + 1}${pathParams(context.url)}">${button}</a></p>`
+      : ''
+  return page(context, `Checkout step ${step}: ${title}`, (context.bad ? bad : ok) + next)
 }
 
 // Checkout has no hourly window by default, so its failures can't be predicted.
@@ -260,10 +280,14 @@ fetch('/api/data?mode=${context.bad ? 'bad' : 'ok'}')
       return page(context, 'Heavy page', `<div class="tiles">${tiles.join('')}</div>`)
     },
   },
-  '/checkout/1': { ...CHECKOUT, breaks: 'a clickpath: step 1 has no button to the next step', handle: checkout(1) },
-  '/checkout/2': { ...CHECKOUT, breaks: 'a clickpath: step 2 has no button to the next step', handle: checkout(2) },
-  // Never quote the success text here: the bar would then pass a content check on the bad path.
-  '/checkout/3': { ...CHECKOUT, breaks: 'a clickpath: step 3 reports that the order failed', handle: checkout(3) },
+  // Never quote the success text in these: the bar would then pass a content check on the bad path.
+  '/checkout/1': {
+    ...CHECKOUT,
+    breaks: 'a clickpath: each of the 3 steps can fail on its own; this one can’t load the cart',
+    handle: checkout(1),
+  },
+  '/checkout/2': { ...CHECKOUT, entry: '/checkout/1', breaks: 'a clickpath: step 2 can’t take the payment', handle: checkout(2) },
+  '/checkout/3': { ...CHECKOUT, entry: '/checkout/1', breaks: 'a clickpath: step 3 reports that the order failed', handle: checkout(3) },
   '/api/status': {
     rate: 0.2,
     breaks: 'the HTTP status: 500 or 503 (?code= forces one)',

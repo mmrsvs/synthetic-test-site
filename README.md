@@ -54,7 +54,7 @@ Each page shows a bar saying which path this load took and why, with links to fo
 | `/content` | Content validation | "All systems normal" is replaced by "Degraded service" |
 | `/timeout` | Availability (timeout) | HTML held 75 s, past the browser monitor's 60 s page-load wait |
 | `/heavy` | Load time, waterfall | 30 images, each held 0.2–1.5 s |
-| `/checkout/1` → `/2` → `/3` | Clickpath step | Any step can fail on its own: steps 1 and 2 lose their "Continue" button (`#continue`), step 3 shows "Order failed". About half of all runs |
+| `/checkout/1` → `/2` → `/3` | Clickpath step | A small shop checkout (cart → payment → confirmation) entered at `/checkout/1` only; each button to the next step is `#continue`. Any step can fail on its own: the cart can't load, the payment service is unavailable (both with no button), or the confirmation says "Order failed". About half of all runs |
 | `/api/status` | HTTP status | 500 or 503. `?code=404` always returns that code |
 | `/api/data` | HTTP status | A random 500, 502, 503 or 504 |
 | `/api/slow` | HTTP response time | JSON held 2–6 s |

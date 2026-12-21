@@ -150,5 +150,6 @@ describe('pages', () => {
     for (const path of ['/lcp', '/cls', '/ttfb', '/backend', '/checkout/1', '/api/redirect?n=5']) {
       expect(body).toContain(`href="${path}"`)
     }
+    expect(body).not.toMatch(/href="\/checkout\/[23]"/)
   })
 })
